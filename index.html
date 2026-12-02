@@ -1,0 +1,546 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Fuvar Követő — Teendők</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    :root { --canvas-bg: #EEF2F6; --card-bg: #FFFFFF; --text-main: #0F172A; }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body { margin: 0; background-color: var(--canvas-bg); color: var(--text-main); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Helvetica, Arial, sans-serif; min-height: 100vh; }
+    .panel-card { background: var(--card-bg); border-radius: 16px; box-shadow: 0 2px 10px rgba(15, 23, 42, 0.05); border: 1px solid rgba(15, 23, 42, 0.06); transition: all 0.15s ease; }
+    .check-btn { transition: all 0.16s cubic-bezier(0.2, 0.8, 0.2, 1); }
+    .check-btn:active { transform: scale(0.92); }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    input[type="date"]::-webkit-calendar-picker-indicator { filter: invert(1); cursor: pointer; }
+  </style>
+</head>
+<body>
+  <div id="app" class="min-h-screen flex flex-col">
+    <header class="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200/80 shadow-xs">
+      <div class="max-w-2xl mx-auto px-3 sm:px-5 pt-3 pb-2">
+        <div class="flex items-center justify-between gap-2 mb-2.5">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <div id="app-badge-dot" class="w-8 h-8 rounded-xl bg-blue-900 text-white flex items-center justify-center font-bold text-xs shrink-0">EXP</div>
+            <div class="min-w-0">
+              <h1 class="text-sm sm:text-base font-bold truncate">Fuvar Teendők</h1>
+              <p id="app-subtitle" class="text-[11px] text-slate-500 truncate">Szerkeszthető tételek</p>
+            </div>
+          </div>
+          <div class="flex items-center gap-1.5 flex-wrap justify-end">
+            <button id="btn-export" type="button" class="px-2.5 py-1.5 rounded-xl text-xs font-bold bg-emerald-100 text-emerald-800 hover:bg-emerald-200 cursor-pointer shadow-sm" title="Mentés fájlba">Mentés</button>
+            <button id="btn-import-trigger" type="button" class="px-2.5 py-1.5 rounded-xl text-xs font-bold bg-indigo-100 text-indigo-800 hover:bg-indigo-200 cursor-pointer shadow-sm" title="Betöltés fájlból">Betöltés</button>
+            <input type="file" id="file-import" accept=".json" class="hidden" />
+            <button id="btn-reset" type="button" class="px-2.5 py-1.5 rounded-xl text-xs font-medium bg-slate-100 text-slate-600 hover:bg-slate-200 cursor-pointer" title="Alaphelyzet (Új hét)">Új hét</button>
+          </div>
+        </div>
+        <nav id="sheet-tabs" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1"></nav>
+      </div>
+    </header>
+
+    <main class="flex-1 w-full max-w-2xl mx-auto px-3 sm:px-5 py-4 space-y-3.5">
+      <div id="sheet-container" class="space-y-3.5"></div>
+      <div id="toast-banner" class="hidden fixed bottom-4 left-1/2 -translate-x-1/2 z-50 max-w-md w-[92%] px-4 py-2.5 rounded-2xl bg-slate-900 text-white text-xs shadow-lg flex items-center justify-between gap-3">
+        <span id="toast-text">Frissítve</span>
+        <button id="toast-close" type="button" class="text-slate-300 font-bold cursor-pointer">✕</button>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    const STORAGE_KEY = 'fuvar_teendo_tracker_v12';
+    const todayStr = new Date().toISOString().split('T')[0];
+    const DAYS_OTAY  = ['SZ', 'CS', 'P', 'H', 'K'];
+    const DAYS_TEMSE = ['SZE', 'CS', 'P', 'H', 'K'];
+
+    function getOtayInitialItems() {
+      let items = [];
+      let id = 1;
+      DAYS_OTAY.forEach(day => {
+        items.push({ id: `otay-${id++}`, day: day, id1: '', id2: '', qty: '', checked: false });
+      });
+      return items;
+    }
+
+    const INITIAL_CHECKLISTS = {
+      'H': [
+        { id: 'chk-h1', text: 'Pénteki Otay-hoz tartozó SSIN: Port of departure: "Airport Los Angeles"', checked: false },
+        { id: 'chk-h2', text: 'STO lista kiküldése ha megjelentek az anyagok LOTS-ban', checked: false },
+        { id: 'chk-h3', text: 'Előző napi FS PO, SS PO lementése az Otay kiszállítási mappába', checked: false },
+        { id: 'chk-h4', text: 'Pénteki Otay-hoz tartozó SS Invoice és Report US, SS feltöltése Share point-ra', checked: false },
+        { id: 'chk-h5', text: 'Pénteki Otay-hoz tartozó SS mailben, sablon az Otay kiszállítási mappában', checked: false },
+        { id: 'chk-h6', text: '14:00-kor ST5-leszűrés', checked: false }
+      ],
+      'K': [
+        { id: 'chk-k1', text: 'STO lista kiküldése ha megjelentek az anyagok LOTS-ban', checked: false },
+        { id: 'chk-k2', text: 'Előző napi FS PO, SS PO lementése az Otay kiszállítási mappába', checked: false },
+        { id: 'chk-k3', text: '14:00-kor ST5-leszűrés', checked: false },
+        { id: 'chk-k4', text: '14:00-kor order allokálása', checked: false }
+      ],
+      'SZE': [
+        { id: 'chk-sze1', text: 'STO lista kiküldése ha megjelentek az anyagok LOTS-ban', checked: false },
+        { id: 'chk-sze2', text: 'Stock out frissítése', checked: false },
+        { id: 'chk-sze3', text: 'Előző napi FS PO, SS PO lementése az Otay kiszállítási mappába', checked: false },
+        { id: 'chk-sze4', text: 'STO lista kiküldése ha megjelentek az anyagok LOTS-ban', checked: false },
+        { id: 'chk-sze5', text: '14:00-kor ST5-leszűrés', checked: false },
+        { id: 'chk-sze6', text: '14:00-kor order allokálása', checked: false }
+      ],
+      'CS': [
+        { id: 'chk-cs1', text: 'Előző napi FS PO, SS PO lementése az Otay kiszállítási mappába', checked: false },
+        { id: 'chk-cs2', text: 'STO lista kiküldése ha megjelentek az anyagok LOTS-ban', checked: false },
+        { id: 'chk-cs3', text: '14:00-kor ST5-leszűrés', checked: false },
+        { id: 'chk-cs4', text: '14:00-kor order allokálása', checked: false },
+        { id: 'chk-cs5', text: 'Otay zárás', checked: false },
+        { id: 'chk-cs6', text: 'FS1/Manage3: Confirm EDI', checked: false }
+      ],
+      'P': [
+        { id: 'chk-p1', text: 'STO lista kiküldése ha megjelentek az anyagok LOTS-ban', checked: false },
+        { id: 'chk-p2', text: '14:00-kor ST5-leszűrés', checked: false },
+        { id: 'chk-p3', text: '14:00-kor order allokálása', checked: false },
+        { id: 'chk-p4', text: 'Elkészült dokumentumok feltöltése Share point-ra', checked: false },
+        { id: 'chk-p5', text: 'FSIN: Port of departure: "Airport Budapest"', checked: false },
+        { id: 'chk-p6', text: 'FSE Log report kiküldése', checked: false },
+        { id: 'chk-p7', text: '14:00-kor ST5-leszűrés', checked: false },
+        { id: 'chk-p8', text: '14:00-kor order allokálása', checked: false }
+      ]
+    };
+
+    const INITIAL_DATA = {
+      activeSheetId: 'Otay_W47',
+      sheets: {
+        Otay_W47: {
+          id: 'Otay_W47', tabLabel: 'Otay_W47', weekLabel: 'WEEK 47', destination: 'OTAY', subBadge: 'USA • SAN DIEGO', dateLabel: todayStr,
+          primaryColor: '#1E3A8A', headerGradient: 'from-[#1E3A8A] to-[#2563EB]', isTemse: false, isTemseStyle: false, isSpStyle: false, isChinaBoxes: false,
+          items: getOtayInitialItems(),
+          shipments: [{ id: 'otay-shp', title: 'Fő Szállítmány', awb: '', shp: '', logger: '', weightSummary: '' }],
+          checklist: INITIAL_CHECKLISTS,
+          fuvarRendelve: false
+        },
+        Temse_W48: {
+          id: 'Temse_W48', tabLabel: 'Temse_W48', weekLabel: 'WEEK 48', destination: 'TEMSE', subBadge: 'BELGIUM • HŐMÉRSÉKLET', dateLabel: todayStr,
+          primaryColor: '#115E59', headerGradient: 'from-[#115E59] to-[#0D9488]', isTemse: true, isTemseStyle: true, isSpStyle: false, isChinaBoxes: false,
+          items: [], shipments: [], fuvarRendelve: false
+        },
+        SD_W44: {
+          id: 'SD_W44', tabLabel: 'SD_W44', weekLabel: 'WEEK 44', destination: 'SD', subBadge: 'ALAP & DRY ICE', dateLabel: todayStr,
+          primaryColor: '#3730A3', headerGradient: 'from-[#3730A3] to-[#4F46E5]', isTemse: false, isTemseStyle: false, isSpStyle: true, isChinaBoxes: false,
+          items: [], shipments: [],
+          panels: [
+            { id: 'sd-alap', title: 'Alap', rows: [] },
+            { id: 'sd-dry', title: 'Dry Ice', rows: [] }
+          ],
+          fuvarRendelve: false
+        },
+        China_10_30: {
+          id: 'China_10_30', tabLabel: 'China_10_30', weekLabel: 'PÉNTEK W44', destination: 'CHINA', subBadge: 'BOX 1 • BOX 2 • BOX 3', dateLabel: todayStr,
+          primaryColor: '#991B1B', headerGradient: 'from-[#991B1B] to-[#DC2626]', isTemse: false, isTemseStyle: false, isSpStyle: false, isChinaBoxes: true,
+          boxes: [
+            { boxNumber: 1, label: 'Box 1', shp: '', logger: '', awb: '', checked: false, active: true },
+            { boxNumber: 2, label: 'Box 2', shp: '', logger: '', awb: '', checked: false, active: false },
+            { boxNumber: 3, label: 'Box 3', shp: '', logger: '', awb: '', checked: false, active: false }
+          ],
+          items: [], shipments: [], fuvarRendelve: false
+        }
+      }
+    };
+
+    let state = loadState();
+    let toastTimer = null;
+
+    function escapeHtml(value) { return String(value ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
+    function loadState() { try { const raw = localStorage.getItem(STORAGE_KEY); if (!raw) return structuredClone(INITIAL_DATA); const p = JSON.parse(raw); if (!p || !p.sheets) return structuredClone(INITIAL_DATA); return { ...structuredClone(INITIAL_DATA), ...p, sheets: { ...structuredClone(INITIAL_DATA).sheets, ...p.sheets } }; } catch (_) { return structuredClone(INITIAL_DATA); } }
+    function saveState() { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (_) {} }
+    function showToast(msg) { const b = document.getElementById('toast-banner'), t = document.getElementById('toast-text'); if (!b || !t) return; t.textContent = msg; b.classList.remove('hidden'); if (toastTimer) clearTimeout(toastTimer); toastTimer = setTimeout(() => b.classList.add('hidden'), 2800); }
+
+    function renderTabs() {
+      const nav = document.getElementById('sheet-tabs'), active = state.sheets[state.activeSheetId], dot = document.getElementById('app-badge-dot'), sub = document.getElementById('app-subtitle');
+      if (dot && active) { dot.style.backgroundColor = active.primaryColor; dot.textContent = active.destination.slice(0, 3); }
+      if (sub && active) { sub.textContent = `${active.tabLabel} • ${active.weekLabel}`; }
+      
+      nav.innerHTML = Object.values(state.sheets).map((sheet) => {
+        const isActive = sheet.id === state.activeSheetId;
+        let cCount = 0, tCount = 0;
+        if (sheet.isChinaBoxes) { cCount = (sheet.boxes || []).filter(b => b.active && b.checked).length; tCount = (sheet.boxes || []).filter(b => b.active).length; }
+        else if (sheet.isSpStyle) { sheet.panels.forEach(p => p.rows.forEach(r => { if(r.checked) cCount++; tCount++; })); }
+        else { cCount = sheet.items.filter(i => i.checked).length; tCount = sheet.items.length; }
+        
+        return `<button data-sheet-id="${sheet.id}" class="sheet-tab shrink-0 px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-2 border ${isActive ? 'text-white border-transparent' : 'bg-slate-100 text-slate-600 border-slate-200'}" style="${isActive ? `background-color: ${sheet.primaryColor};` : ''}">
+          <span>${sheet.tabLabel}</span><span class="px-1.5 py-0.5 rounded-md text-[10px] ${isActive ? 'bg-white/20' : 'bg-white'}">${cCount}/${tCount}</span>
+        </button>`;
+      }).join('');
+    }
+
+    function renderStandardItems(sheet) {
+      return sheet.items.map(item => `
+        <article class="panel-card p-3.5 sm:p-4 mb-2.5 ${item.checked ? 'ring-1 ring-emerald-500/20' : ''}">
+          <div class="flex items-stretch gap-3">
+            <div class="w-16 sm:w-20 shrink-0 rounded-xl flex flex-col items-center justify-center px-1.5 py-2 text-center border relative" style="background-color: ${sheet.primaryColor}0D; border-color: ${sheet.primaryColor}26; color: ${sheet.primaryColor};">
+              <span class="text-xs sm:text-sm font-extrabold tracking-tight leading-tight">${item.day}</span>
+              <input type="text" data-action="edit-item-qty" data-sheet-id="${sheet.id}" data-item-id="${item.id}" value="${escapeHtml(item.qty || '')}" placeholder="db" class="w-full bg-transparent text-center text-[10px] font-semibold opacity-85 focus:outline-none border-b border-transparent focus:border-slate-300 mt-1" style="color: ${sheet.primaryColor};" />
+            </div>
+            <div class="flex-1 min-w-0 flex flex-col justify-center gap-1.5">
+              <input type="text" data-action="edit-item-id1" data-sheet-id="${sheet.id}" data-item-id="${item.id}" value="${escapeHtml(item.id1 || '')}" placeholder="1. számsor" class="w-full px-2.5 py-1 rounded-xl border border-slate-200 bg-white text-xs sm:text-sm font-bold font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/20" />
+              <input type="text" data-action="edit-item-id2" data-sheet-id="${sheet.id}" data-item-id="${item.id}" value="${escapeHtml(item.id2 || '')}" placeholder="2. számsor (pl. Shipping: 70500525)" class="w-full px-2.5 py-1 rounded-xl border border-slate-200 bg-white text-xs font-mono text-slate-700 focus:outline-none focus:ring-2 focus:ring-slate-900/20" />
+            </div>
+            <div class="flex flex-col items-center justify-center shrink-0 pl-1 border-l border-slate-100 relative">
+              <button data-action="delete-item" data-sheet-id="${sheet.id}" data-item-id="${item.id}" class="absolute -top-1 -right-1 text-slate-300 hover:text-rose-500 transition cursor-pointer" title="Törlés">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
+              </button>
+              <button data-action="toggle-check-standard" data-sheet-id="${sheet.id}" data-item-id="${item.id}" class="check-btn w-11 h-11 rounded-2xl flex items-center justify-center text-lg font-extrabold border-2 ${item.checked ? 'bg-emerald-600 border-emerald-600 text-white shadow-xs' : 'bg-slate-50 border-slate-300 text-slate-400 hover:border-slate-400'}">${item.checked ? '✓' : '☐'}</button>
+              <span class="mt-1 text-[10px] font-semibold ${item.checked ? 'text-emerald-700' : 'text-slate-400'}">${item.checked ? 'Kész' : 'Aktív'}</span>
+            </div>
+          </div>
+        </article>
+      `).join('');
+    }
+
+    function renderTemseItems(sheet) {
+      return DAYS_TEMSE.map(day => {
+        const dayItems = sheet.items.filter(i => i.day === day);
+        return `
+          <div class="mb-5">
+            <div class="flex justify-between items-center mb-2.5">
+              <div class="w-16 sm:w-20 shrink-0 rounded-xl flex flex-col items-center justify-center px-1.5 py-2 text-center border" style="background-color: ${sheet.primaryColor}0D; border-color: ${sheet.primaryColor}26; color: ${sheet.primaryColor};">
+                <span class="text-xs sm:text-sm font-extrabold tracking-tight leading-tight">${day}</span>
+                <span class="text-[10px] font-semibold opacity-85 leading-tight mt-1">FIX</span>
+              </div>
+              <button data-action="add-temse-row" data-day="${day}" data-sheet-id="${sheet.id}" class="text-[11px] bg-slate-800 text-white px-3 py-1.5 rounded-lg font-bold hover:bg-slate-700 shadow-sm transition">+ Sor hozzáadása</button>
+            </div>
+            
+            <div class="space-y-2">
+              ${dayItems.map(item => `
+                <div class="panel-card p-2 flex gap-2 items-center relative">
+                  <input type="text" data-action="edit-temse-id1" data-sheet-id="${sheet.id}" data-item-id="${item.id}" value="${escapeHtml(item.id1 || '')}" placeholder="Sorszám / azonosító" class="flex-1 px-2.5 py-1.5 text-sm font-mono border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-slate-300" />
+                  <button data-action="toggle-temp" data-sheet-id="${sheet.id}" data-item-id="${item.id}" class="px-2.5 py-1.5 text-xs font-bold rounded-xl border ${item.temp === '-20 °C' ? 'bg-sky-100 text-sky-900 border-sky-300' : 'bg-blue-50 text-blue-800 border-blue-200'}">${item.temp}</button>
+                  <button data-action="delete-item" data-sheet-id="${sheet.id}" data-item-id="${item.id}" class="text-slate-300 hover:text-rose-500 px-1 cursor-pointer" title="Törlés">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
+                  </button>
+                  <button data-action="toggle-check-standard" data-sheet-id="${sheet.id}" data-item-id="${item.id}" class="check-btn w-9 h-9 rounded-xl flex items-center justify-center font-bold border-2 ${item.checked ? 'bg-emerald-600 border-emerald-600 text-white' : 'bg-slate-50 border-slate-300 text-slate-400'}">${item.checked ? '✓' : '☐'}</button>
+                </div>
+              `).join('')}
+              ${dayItems.length === 0 ? '<div class="text-xs text-slate-400 italic px-2 py-1">Nincs tétel</div>' : ''}
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function renderSpPanels(sheet) {
+      return sheet.panels.map(panel => `
+        <div class="panel-card p-4 mb-4">
+          <div class="flex justify-between items-center mb-3">
+            <h3 class="text-sm font-bold text-slate-800">${panel.title}</h3>
+            <button data-action="add-sp-row" data-panel-id="${panel.id}" data-sheet-id="${sheet.id}" class="text-[11px] bg-indigo-600 text-white px-3 py-1 rounded-lg font-bold hover:bg-indigo-700">+ Sor</button>
+          </div>
+          <div class="space-y-2">
+            ${panel.rows.map(row => `
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 bg-slate-50 p-2.5 rounded-xl border border-slate-200 relative">
+                <div><label class="text-[9px] font-bold text-slate-400 uppercase">AWB</label><input type="text" data-action="edit-sp" data-field="awb" data-panel-id="${panel.id}" data-row-id="${row.id}" data-sheet-id="${sheet.id}" value="${escapeHtml(row.awb || '')}" placeholder="AWB" class="w-full px-2 py-1 text-xs font-mono border rounded focus:outline-none" /></div>
+                <div><label class="text-[9px] font-bold text-slate-400 uppercase">Logger</label><input type="text" data-action="edit-sp" data-field="logger" data-panel-id="${panel.id}" data-row-id="${row.id}" data-sheet-id="${sheet.id}" value="${escapeHtml(row.logger || '')}" placeholder="Logger" class="w-full px-2 py-1 text-xs font-mono border rounded focus:outline-none" /></div>
+                <div><label class="text-[9px] font-bold text-slate-400 uppercase">SHP</label><input type="text" data-action="edit-sp" data-field="shp" data-panel-id="${panel.id}" data-row-id="${row.id}" data-sheet-id="${sheet.id}" value="${escapeHtml(row.shp || '')}" placeholder="SHP" class="w-full px-2 py-1 text-xs font-mono border rounded focus:outline-none" /></div>
+                <button data-action="delete-sp-row" data-panel-id="${panel.id}" data-row-id="${row.id}" data-sheet-id="${sheet.id}" class="absolute -top-2 -right-2 bg-white rounded-full p-1 text-slate-400 hover:text-rose-500 shadow-sm border border-slate-200 cursor-pointer" title="Törlés">
+                  <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
+                </button>
+              </div>
+            `).join('')}
+            ${panel.rows.length === 0 ? '<div class="text-xs text-slate-400 italic">Nincsenek sorok</div>' : ''}
+          </div>
+        </div>
+      `).join('');
+    }
+
+    function renderChinaBoxes(sheet) {
+       return (sheet.boxes || []).map(box => `
+          <article class="panel-card p-4 mb-2 ${box.active ? '' : 'opacity-60 bg-slate-50'}">
+            <div class="flex justify-between items-center mb-2">
+              <h3 class="font-bold text-sm text-slate-800">${box.label}</h3>
+              ${box.active 
+                ? `<button data-action="clear-china-box" data-box-number="${box.boxNumber}" data-sheet-id="${sheet.id}" class="text-xs text-rose-600 bg-rose-50 px-2 py-1 rounded">Ürít</button>` 
+                : `<button data-action="activate-china-box" data-box-number="${box.boxNumber}" data-sheet-id="${sheet.id}" class="text-xs bg-slate-200 text-slate-700 px-3 py-1 rounded-lg font-bold">+ Aktivál</button>`}
+            </div>
+            <div class="grid grid-cols-3 gap-2">
+              <div><label class="text-[9px] text-slate-400 font-bold uppercase">SHP</label><input type="text" data-action="edit-china" data-field="shp" data-box-number="${box.boxNumber}" data-sheet-id="${sheet.id}" value="${box.shp}" class="w-full text-xs font-mono border rounded px-1 py-1" /></div>
+              <div><label class="text-[9px] text-slate-400 font-bold uppercase">Log</label><input type="text" data-action="edit-china" data-field="logger" data-box-number="${box.boxNumber}" data-sheet-id="${sheet.id}" value="${box.logger}" class="w-full text-xs font-mono border rounded px-1 py-1" /></div>
+              <div><label class="text-[9px] text-slate-400 font-bold uppercase">AWB</label><input type="text" data-action="edit-china" data-field="awb" data-box-number="${box.boxNumber}" data-sheet-id="${sheet.id}" value="${box.awb}" class="w-full text-xs font-mono border rounded px-1 py-1" /></div>
+            </div>
+            ${box.active ? `<div class="mt-2 flex justify-end"><button data-action="toggle-check-china" data-box-number="${box.boxNumber}" data-sheet-id="${sheet.id}" class="text-xs font-bold px-3 py-1 rounded-lg ${box.checked ? 'bg-emerald-600 text-white' : 'bg-slate-100 text-slate-600'}">${box.checked ? '✓ Kész' : '☐ Kipipál'}</button></div>` : ''}
+          </article>
+        `).join('');
+    }
+
+    function renderShipmentMeta(sheet, shp) {
+      return `
+        <div class="mt-4 panel-card p-3 bg-slate-50 border">
+          <h4 class="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-2">Szállítmány adatok</h4>
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <div><label class="text-[9px] text-slate-500">AWB</label><input type="text" data-action="edit-shp-awb" data-shp-id="${shp.id}" data-sheet-id="${sheet.id}" value="${shp.awb}" class="w-full text-xs font-mono border rounded p-1 focus:outline-none" /></div>
+            <div><label class="text-[9px] text-slate-500">SHP</label><input type="text" data-action="edit-shp-shp" data-shp-id="${shp.id}" data-sheet-id="${sheet.id}" value="${shp.shp}" class="w-full text-xs font-mono border rounded p-1 focus:outline-none" /></div>
+            <div><label class="text-[9px] text-slate-500">LOG</label><input type="text" data-action="edit-shp-logger" data-shp-id="${shp.id}" data-sheet-id="${sheet.id}" value="${shp.logger}" class="w-full text-xs font-mono border rounded p-1 focus:outline-none" /></div>
+            <div><label class="text-[9px] text-slate-500">SÚLY</label><input type="text" data-action="edit-shp-weight" data-shp-id="${shp.id}" data-sheet-id="${sheet.id}" value="${shp.weightSummary}" class="w-full text-xs font-mono border rounded p-1 focus:outline-none" /></div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderChecklist(sheet) {
+      if (!sheet.checklist) return '';
+      
+      let html = `<div class="mt-6 mb-2"><h3 class="text-sm font-black text-slate-800 uppercase tracking-widest border-b pb-2">Heti Feladatlista</h3></div>`;
+      
+      const days = ['H', 'K', 'SZE', 'CS', 'P'];
+      const dayNames = { 'H': 'HÉTFŐ', 'K': 'KEDD', 'SZE': 'SZERDA', 'CS': 'CSÜTÖRTÖK', 'P': 'PÉNTEK' };
+      
+      days.forEach(day => {
+        const tasks = sheet.checklist[day] || [];
+        if (tasks.length === 0) return;
+        
+        html += `
+          <div class="mb-4">
+            <h4 class="text-xs font-bold text-slate-600 mb-2 pl-1">${dayNames[day]}</h4>
+            <div class="space-y-1.5">
+              ${tasks.map(task => `
+                <div class="panel-card p-2.5 flex items-start gap-3 cursor-pointer hover:bg-slate-50 transition" data-action="toggle-checklist" data-sheet-id="${sheet.id}" data-day="${day}" data-task-id="${task.id}">
+                  <div class="mt-0.5 shrink-0 w-5 h-5 rounded border-2 flex items-center justify-center ${task.checked ? 'bg-indigo-600 border-indigo-600 text-white' : 'border-slate-300 text-transparent'}">
+                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M5 13l4 4L19 7"></path></svg>
+                  </div>
+                  <div class="text-xs text-slate-700 leading-snug ${task.checked ? 'line-through text-slate-400' : ''}">${escapeHtml(task.text)}</div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        `;
+      });
+      return html;
+    }
+
+    function renderSheet() {
+      renderTabs();
+      const container = document.getElementById('sheet-container'), sheet = state.sheets[state.activeSheetId];
+      if (!sheet) return;
+
+      const banner = `
+        <section class="panel-card overflow-hidden mb-4">
+          <div class="bg-gradient-to-r ${sheet.headerGradient} text-white p-4">
+            <div class="flex justify-between items-center gap-2">
+              <div class="flex-1">
+                <div class="text-[10px] font-bold uppercase text-white/80">HÉT</div>
+                <input type="text" data-action="edit-sheet-week" data-sheet-id="${sheet.id}" value="${escapeHtml(sheet.weekLabel)}" class="bg-white/15 text-sm font-bold rounded px-2 py-1 w-full mt-1 focus:outline-none border border-transparent focus:border-white/50 transition" title="Kattints a szerkesztéshez" />
+              </div>
+              <div class="text-center px-2 flex-1">
+                <h2 class="text-2xl font-black tracking-wide">${sheet.destination}</h2>
+                <input type="text" data-action="edit-sheet-subbadge" data-sheet-id="${sheet.id}" value="${escapeHtml(sheet.subBadge)}" class="bg-transparent text-center text-[10px] uppercase text-white/80 w-full mt-1 focus:outline-none border-b border-transparent focus:border-white/50 transition" title="Kattints a szerkesztéshez" />
+              </div>
+              <div class="flex-1 text-right">
+                <div class="text-[10px] font-bold uppercase text-white/80">DÁTUM</div>
+                <input type="date" data-action="edit-sheet-date" data-sheet-id="${sheet.id}" value="${escapeHtml(sheet.dateLabel)}" class="bg-white/15 text-sm font-bold rounded px-2 py-1 w-full mt-1 focus:outline-none border border-transparent focus:border-white/50 transition" title="Kattints a szerkesztéshez" />
+              </div>
+            </div>
+          </div>
+        </section>
+      `;
+
+      let content = '';
+      if (sheet.isTemseStyle) content = renderTemseItems(sheet);
+      else if (sheet.isSpStyle) content = renderSpPanels(sheet);
+      else if (sheet.isChinaBoxes) content = renderChinaBoxes(sheet);
+      else content = renderStandardItems(sheet);
+
+      let fuvarHtml = '';
+      if (!sheet.isTemseStyle) {
+        fuvarHtml = `
+          <div class="mt-4 flex justify-end">
+             <button data-action="toggle-fuvar" data-sheet-id="${sheet.id}" class="flex items-center gap-2 px-4 py-2.5 rounded-xl border font-bold text-sm shadow-sm transition ${sheet.fuvarRendelve ? 'bg-emerald-50 border-emerald-500 text-emerald-800' : 'bg-white border-slate-300 text-slate-600 hover:bg-slate-50'}">
+               <span class="text-lg">${sheet.fuvarRendelve ? '✓' : '☐'}</span> Fuvar rendelve
+             </button>
+          </div>`;
+      }
+
+      let shpHtml = '';
+      if (!sheet.isTemseStyle && !sheet.isSpStyle && !sheet.isChinaBoxes && sheet.shipments) {
+        shpHtml = sheet.shipments.map(shp => renderShipmentMeta(sheet, shp)).join('');
+      }
+
+      let checklistHtml = '';
+      if (sheet.id === 'Otay_W47') {
+          checklistHtml = renderChecklist(sheet);
+      }
+
+      container.innerHTML = banner + content + fuvarHtml + shpHtml + checklistHtml;
+    }
+
+    function handleAction(action, el) {
+      const sheetId = el.getAttribute('data-sheet-id');
+      const sheet = state.sheets[sheetId];
+      if (!sheet) return;
+
+      if (action === 'toggle-fuvar') {
+        sheet.fuvarRendelve = !sheet.fuvarRendelve;
+        saveState(); renderSheet();
+        showToast(sheet.fuvarRendelve ? 'Fuvar rendelve!' : 'Fuvar visszavonva.');
+      } else if (action === 'add-temse-row') {
+        const day = el.getAttribute('data-day');
+        sheet.items.push({ id: 'temse-' + Date.now(), day: day, id1: '', temp: '4 °C', checked: false });
+        saveState(); renderSheet();
+      } else if (action === 'delete-item') {
+        const id = el.getAttribute('data-item-id');
+        sheet.items = sheet.items.filter(i => i.id !== id);
+        saveState(); renderSheet();
+        showToast('Tétel törölve.');
+      } else if (action === 'delete-sp-row') {
+        const panelId = el.getAttribute('data-panel-id');
+        const rowId = el.getAttribute('data-row-id');
+        const panel = sheet.panels.find(p => p.id === panelId);
+        if (panel) { panel.rows = panel.rows.filter(r => r.id !== rowId); saveState(); renderSheet(); showToast('Sor törölve.'); }
+      } else if (action === 'toggle-check-standard') {
+        const id = el.getAttribute('data-item-id');
+        const item = sheet.items.find(i => i.id === id);
+        if (item) { item.checked = !item.checked; saveState(); renderSheet(); }
+      } else if (action === 'toggle-temp') {
+        const id = el.getAttribute('data-item-id');
+        const item = sheet.items.find(i => i.id === id);
+        if (item) { item.temp = item.temp === '4 °C' ? '-20 °C' : '4 °C'; saveState(); renderSheet(); }
+      } else if (action === 'add-sp-row') {
+        const panelId = el.getAttribute('data-panel-id');
+        const panel = sheet.panels.find(p => p.id === panelId);
+        if (panel) { panel.rows.push({ id: 'row-' + Date.now(), awb: '', logger: '', shp: '' }); saveState(); renderSheet(); }
+      } else if (action === 'activate-china-box') {
+        const boxNum = Number(el.getAttribute('data-box-number'));
+        const box = sheet.boxes.find(b => b.boxNumber === boxNum);
+        if (box) { box.active = true; saveState(); renderSheet(); }
+      } else if (action === 'clear-china-box') {
+        const boxNum = Number(el.getAttribute('data-box-number'));
+        const box = sheet.boxes.find(b => b.boxNumber === boxNum);
+        if (box) { box.shp = ''; box.logger = ''; box.awb = ''; box.checked = false; box.active = boxNum === 1; saveState(); renderSheet(); }
+      } else if (action === 'toggle-check-china') {
+        const boxNum = Number(el.getAttribute('data-box-number'));
+        const box = sheet.boxes.find(b => b.boxNumber === boxNum);
+        if (box) { box.checked = !box.checked; saveState(); renderSheet(); }
+      } else if (action === 'toggle-checklist') {
+        const day = el.getAttribute('data-day');
+        const taskId = el.getAttribute('data-task-id');
+        if (sheet.checklist && sheet.checklist[day]) {
+            const task = sheet.checklist[day].find(t => t.id === taskId);
+            if (task) { task.checked = !task.checked; saveState(); renderSheet(); }
+        }
+      }
+    }
+
+    function bindEvents() {
+      document.getElementById('sheet-tabs').addEventListener('click', e => {
+        const btn = e.target.closest('.sheet-tab');
+        if (btn) { state.activeSheetId = btn.getAttribute('data-sheet-id'); saveState(); renderSheet(); }
+      });
+
+      document.getElementById('sheet-container').addEventListener('click', e => {
+        const actionEl = e.target.closest('[data-action]');
+        if (actionEl) handleAction(actionEl.getAttribute('data-action'), actionEl);
+      });
+
+      document.getElementById('sheet-container').addEventListener('input', e => {
+        const el = e.target;
+        const action = el.getAttribute('data-action');
+        const sheetId = el.getAttribute('data-sheet-id');
+        const sheet = state.sheets[sheetId];
+        if (!sheet) return;
+
+        if (action === 'edit-sheet-week') {
+          sheet.weekLabel = el.value; saveState();
+        } else if (action === 'edit-sheet-subbadge') {
+          sheet.subBadge = el.value; saveState();
+        } else if (action === 'edit-sheet-date') {
+          sheet.dateLabel = el.value; saveState();
+        } else if (action === 'edit-item-qty' || action === 'edit-item-id1' || action === 'edit-item-id2') {
+          const id = el.getAttribute('data-item-id');
+          const item = sheet.items.find(i => i.id === id);
+          if (item) {
+            if (action === 'edit-item-qty') item.qty = el.value;
+            if (action === 'edit-item-id1') item.id1 = el.value;
+            if (action === 'edit-item-id2') item.id2 = el.value;
+            saveState();
+          }
+        } else if (action === 'edit-temse-id1') {
+          const id = el.getAttribute('data-item-id');
+          const item = sheet.items.find(i => i.id === id);
+          if (item) { item.id1 = el.value; saveState(); }
+        } else if (action === 'edit-sp') {
+          const panelId = el.getAttribute('data-panel-id');
+          const rowId = el.getAttribute('data-row-id');
+          const field = el.getAttribute('data-field');
+          const panel = sheet.panels.find(p => p.id === panelId);
+          if (panel) {
+            const row = panel.rows.find(r => r.id === rowId);
+            if (row) { row[field] = el.value; saveState(); }
+          }
+        } else if (action === 'edit-china') {
+          const boxNum = Number(el.getAttribute('data-box-number'));
+          const field = el.getAttribute('data-field');
+          const box = sheet.boxes.find(b => b.boxNumber === boxNum);
+          if (box) { box[field] = el.value; saveState(); }
+        } else if (action && action.startsWith('edit-shp-')) {
+          const shpId = el.getAttribute('data-shp-id');
+          const field = action.replace('edit-shp-', '');
+          const shp = sheet.shipments.find(s => s.id === shpId);
+          if (shp) {
+            if (field === 'weight') shp.weightSummary = el.value;
+            else shp[field] = el.value;
+            saveState();
+          }
+        }
+      });
+
+      document.getElementById('btn-export').addEventListener('click', () => {
+        const dataStr = JSON.stringify(state, null, 2);
+        const blob = new Blob([dataStr], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        const dateStr = new Date().toISOString().split('T')[0];
+        a.download = `fuvar_mentes_${dateStr}.json`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        showToast('Adatok sikeresen lementve fájlba!');
+      });
+
+      document.getElementById('btn-import-trigger').addEventListener('click', () => {
+        document.getElementById('file-import').click();
+      });
+
+      document.getElementById('file-import').addEventListener('change', (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = (event) => {
+          try {
+            const importedData = JSON.parse(event.target.result);
+            if (importedData && importedData.sheets) {
+              state = importedData;
+              saveState();
+              renderSheet();
+              showToast('Adatok sikeresen betöltve!');
+            } else {
+              alert('Hibás fájlformátum!');
+            }
+          } catch (err) {
+            alert('Hiba történt a fájl beolvasása közben!');
+          }
+          e.target.value = '';
+        };
+        reader.readAsText(file);
+      });
+
+      document.getElementById('btn-reset').addEventListener('click', () => {
+        if (confirm('Biztosan elindítod az új hetet? Minden beírt adat és pipa törlődni fog (mentés előtt érdemes exportálni!))')){
+            state = structuredClone(INITIAL_DATA); saveState(); renderSheet(); showToast('Új hét elindítva (adatok törölve).');
+        }
+      });
+      document.getElementById('toast-close').addEventListener('click', () => document.getElementById('toast-banner').classList.add('hidden'));
+    }
+
+    document.addEventListener('DOMContentLoaded', () => { bindEvents(); renderSheet(); });
+  </script>
+</body>
+</html>
